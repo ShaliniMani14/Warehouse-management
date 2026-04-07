@@ -1,0 +1,24 @@
+// warehouses.js
+const warehouseRouter = require('express').Router();
+const db = require('../config/db');
+const { authenticate, authorize } = require('../middleware/auth');
+
+warehouseRouter.get('/', authenticate, async (req, res) => {
+  const [rows] = await db.query(`
+    SELECT w.*, u.name as manager_name,
+      COUNT(DISTINCT i.product_id) as product_count,
+      COALESCE(SUM(i.quantity), 0) as total_units
+    FROM warehouses w
+    LEFT JOIN users u ON w.manager_id = u.id
+    LEFT JOIN inventory i ON w.id = i.warehouse_id
+    GROUP BY w.id ORDER BY w.name
+  `);
+  res.json(rows);
+});
+warehouseRouter.post('/', authenticate, authorize('admin'), async (req, res) => {
+  const { name, location, capacity, manager_id } = req.body;
+  const [r] = await db.query('INSERT INTO warehouses (name,location,capacity,manager_id) VALUES (?,?,?,?)', [name,location,capacity,manager_id]);
+  res.status(201).json({ id: r.insertId });
+});
+
+module.exports = warehouseRouter;

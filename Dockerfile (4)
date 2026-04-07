@@ -1,0 +1,40 @@
+// alerts.js
+const alertRouter = require('express').Router();
+const db = require('../config/db');
+const { authenticate, authorize } = require('../middleware/auth');
+
+alertRouter.get('/', authenticate, async (req, res) => {
+  const { is_read, severity, page = 1, limit = 30 } = req.query;
+  let where = 'WHERE 1=1';
+  const params = [];
+  if (is_read !== undefined) { where += ' AND a.is_read = ?'; params.push(is_read); }
+  if (severity) { where += ' AND a.severity = ?'; params.push(severity); }
+  const [rows] = await db.query(`
+    SELECT a.*, p.name as product_name, p.sku, w.name as warehouse_name
+    FROM alerts a
+    LEFT JOIN products p ON a.product_id = p.id
+    LEFT JOIN warehouses w ON a.warehouse_id = w.id
+    ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?
+  `, [...params, parseInt(limit), (parseInt(page)-1)*parseInt(limit)]);
+  res.json(rows);
+});
+
+alertRouter.patch('/:id/read', authenticate, async (req, res) => {
+  await db.query('UPDATE alerts SET is_read = 1 WHERE id = ?', [req.params.id]);
+  res.json({ message: 'Marked as read' });
+});
+
+alertRouter.patch('/:id/resolve', authenticate, async (req, res) => {
+  await db.query(
+    'UPDATE alerts SET is_resolved = 1, resolved_by = ?, resolved_at = NOW() WHERE id = ?',
+    [req.user.id, req.params.id]
+  );
+  res.json({ message: 'Alert resolved' });
+});
+
+alertRouter.patch('/mark-all-read', authenticate, async (req, res) => {
+  await db.query('UPDATE alerts SET is_read = 1 WHERE is_read = 0');
+  res.json({ message: 'All marked as read' });
+});
+
+module.exports = alertRouter;

@@ -1,0 +1,111 @@
+const router = require('express').Router();
+const db = require('../config/db');
+const { authenticate, authorize } = require('../middleware/auth');
+
+// GET inventory overview
+router.get('/', authenticate, async (req, res) => {
+  try {
+    const { warehouse_id, low_stock, page = 1, limit = 20 } = req.query;
+    let where = 'WHERE p.is_active = 1';
+    const params = [];
+    if (warehouse_id) { where += ' AND i.warehouse_id = ?'; params.push(warehouse_id); }
+    if (low_stock === 'true') { where += ' AND i.quantity <= i.reorder_point'; }
+
+    const [rows] = await db.query(`
+      SELECT i.*, p.name as product_name, p.sku, p.unit, p.image_url,
+        w.name as warehouse_name, c.name as category_name,
+        ROUND((i.quantity / NULLIF(i.max_stock, 0)) * 100, 1) as stock_pct,
+        CASE 
+          WHEN i.quantity = 0 THEN 'out_of_stock'
+          WHEN i.quantity <= i.reorder_point THEN 'low_stock'
+          WHEN i.quantity >= i.max_stock * 0.9 THEN 'overstock'
+          ELSE 'normal'
+        END as stock_status
+      FROM inventory i
+      JOIN products p ON i.product_id = p.id
+      JOIN warehouses w ON i.warehouse_id = w.id
+      LEFT JOIN categories c ON p.category_id = c.id
+      ${where} ORDER BY stock_pct ASC LIMIT ? OFFSET ?
+    `, [...params, parseInt(limit), (parseInt(page) - 1) * parseInt(limit)]);
+
+    const [[{ total }]] = await db.query(
+      `SELECT COUNT(*) as total FROM inventory i JOIN products p ON i.product_id = p.id ${where}`, params
+    );
+    res.json({ data: rows, total });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET stock summary stats
+router.get('/stats', authenticate, async (req, res) => {
+  try {
+    const [[stats]] = await db.query(`
+      SELECT 
+        COUNT(DISTINCT i.product_id) as total_products,
+        SUM(i.quantity) as total_units,
+        SUM(i.quantity * p.cost_price) as total_value,
+        SUM(CASE WHEN i.quantity = 0 THEN 1 ELSE 0 END) as out_of_stock,
+        SUM(CASE WHEN i.quantity <= i.reorder_point AND i.quantity > 0 THEN 1 ELSE 0 END) as low_stock,
+        SUM(CASE WHEN i.quantity >= i.max_stock * 0.9 THEN 1 ELSE 0 END) as overstock
+      FROM inventory i JOIN products p ON i.product_id = p.id WHERE p.is_active = 1
+    `);
+    res.json(stats);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ADJUST stock (stock-in / stock-out / adjustment)
+router.post('/adjust', authenticate, authorize('admin', 'manager', 'staff'), async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { product_id, warehouse_id, movement_type, quantity, notes, reference_no } = req.body;
+    if (!product_id || !warehouse_id || !movement_type || !quantity)
+      return res.status(400).json({ error: 'Missing required fields' });
+
+    // Get current stock
+    const [[inv]] = await conn.query(
+      'SELECT quantity FROM inventory WHERE product_id = ? AND warehouse_id = ?',
+      [product_id, warehouse_id]
+    );
+    if (!inv) return res.status(404).json({ error: 'Inventory record not found' });
+
+    const before = inv.quantity;
+    let after;
+    if (['in', 'return'].includes(movement_type)) after = before + Math.abs(quantity);
+    else if (['out', 'damaged'].includes(movement_type)) after = Math.max(0, before - Math.abs(quantity));
+    else after = Math.abs(quantity); // adjustment = set absolute
+
+    await conn.query(
+      'UPDATE inventory SET quantity = ? WHERE product_id = ? AND warehouse_id = ?',
+      [after, product_id, warehouse_id]
+    );
+    await conn.query(
+      `INSERT INTO stock_movements (product_id, warehouse_id, movement_type, quantity, quantity_before, quantity_after, notes, reference_no, performed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [product_id, warehouse_id, movement_type, quantity, before, after, notes, reference_no, req.user.id]
+    );
+
+    await conn.commit();
+
+    // Emit real-time update
+    req.app.get('io')?.emit('stock_updated', { product_id, warehouse_id, quantity: after });
+
+    res.json({ message: 'Stock adjusted', before, after });
+  } catch (err) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// Update reorder settings
+router.patch('/:product_id/:warehouse_id/reorder', authenticate, authorize('admin', 'manager'), async (req, res) => {
+  const { reorder_point, reorder_quantity, max_stock } = req.body;
+  await db.query(
+    'UPDATE inventory SET reorder_point=?, reorder_quantity=?, max_stock=? WHERE product_id=? AND warehouse_id=?',
+    [reorder_point, reorder_quantity, max_stock, req.params.product_id, req.params.warehouse_id]
+  );
+  res.json({ message: 'Reorder settings updated' });
+});
+
+module.exports = router;

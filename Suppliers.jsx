@@ -1,0 +1,33 @@
+{
+  "name": "warehouse-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.21.1",
+    "axios": "^1.6.2",
+    "recharts": "^2.10.3",
+    "socket.io-client": "^4.7.2",
+    "react-hot-toast": "^2.4.1",
+    "date-fns": "^3.2.0",
+    "lucide-react": "^0.303.0",
+    "@tanstack/react-query": "^5.17.9",
+    "zustand": "^4.4.7"
+  },
+  "devDependencies": {
+    "react-scripts": "5.0.1",
+    "tailwindcss": "^3.4.1",
+    "autoprefixer": "^10.4.16",
+    "postcss": "^8.4.33"
+  },
+  "scripts": {
+    "start": "react-scripts start",
+    "build": "react-scripts build",
+    "test": "react-scripts test"
+  },
+  "browserslist": {
+    "production": [">0.2%", "not dead"],
+    "development": ["last 1 chrome version"]
+  }
+}

@@ -1,0 +1,22 @@
+const router = require('express').Router();
+const db = require('../config/db');
+const { authenticate } = require('../middleware/auth');
+
+router.get('/', authenticate, async (req, res) => {
+  const { product_id, warehouse_id, page = 1, limit = 50 } = req.query;
+  let where = 'WHERE 1=1';
+  const params = [];
+  if (product_id) { where += ' AND sm.product_id=?'; params.push(product_id); }
+  if (warehouse_id) { where += ' AND sm.warehouse_id=?'; params.push(warehouse_id); }
+  const [rows] = await db.query(`
+    SELECT sm.*, p.name as product_name, p.sku, w.name as warehouse_name, u.name as user_name
+    FROM stock_movements sm
+    JOIN products p ON sm.product_id = p.id
+    JOIN warehouses w ON sm.warehouse_id = w.id
+    LEFT JOIN users u ON sm.performed_by = u.id
+    ${where} ORDER BY sm.created_at DESC LIMIT ? OFFSET ?
+  `, [...params, parseInt(limit), (parseInt(page)-1)*parseInt(limit)]);
+  res.json(rows);
+});
+
+module.exports = router;

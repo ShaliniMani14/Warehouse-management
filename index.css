@@ -1,0 +1,21 @@
+// suppliers.js
+const supplierRouter = require('express').Router();
+const db = require('../config/db');
+const { authenticate, authorize } = require('../middleware/auth');
+
+supplierRouter.get('/', authenticate, async (req, res) => {
+  const [rows] = await db.query('SELECT * FROM suppliers WHERE is_active=1 ORDER BY name');
+  res.json(rows);
+});
+supplierRouter.post('/', authenticate, authorize('admin','manager'), async (req, res) => {
+  const { name, contact_email, contact_phone, address, lead_time_days } = req.body;
+  const [r] = await db.query('INSERT INTO suppliers (name,contact_email,contact_phone,address,lead_time_days) VALUES (?,?,?,?,?)', [name,contact_email,contact_phone,address,lead_time_days]);
+  res.status(201).json({ id: r.insertId });
+});
+supplierRouter.put('/:id', authenticate, authorize('admin','manager'), async (req, res) => {
+  const { name, contact_email, contact_phone, address, lead_time_days } = req.body;
+  await db.query('UPDATE suppliers SET name=?,contact_email=?,contact_phone=?,address=?,lead_time_days=? WHERE id=?', [name,contact_email,contact_phone,address,lead_time_days,req.params.id]);
+  res.json({ message: 'Updated' });
+});
+
+module.exports = supplierRouter;
